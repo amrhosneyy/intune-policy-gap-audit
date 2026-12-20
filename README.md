@@ -17,6 +17,8 @@ npm run dev
 
 Open the URL it prints. `npm run build` type-checks with TypeScript and writes a static bundle to `dist/`.
 
+Serve `dist/` over http, for example with `npm run preview` or any static file server. Do not open `dist/index.html` from disk: the bundle is a module script, the browser fetches it with CORS, and `file://` counts as an opaque origin, so the page stays blank.
+
 ## Input
 
 Drop in one or more JSON files. Graph responses from `deviceConfigurations`, `deviceCompliancePolicies` and `configurationPolicies`, single policies, and Settings Catalog exports all work, as UTF-8 or UTF-16 with or without a byte order mark. The sample export in `src/sample.ts` loads from the button on the page.

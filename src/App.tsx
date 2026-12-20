@@ -333,8 +333,9 @@ export function App() {
                 setError(failures.length ? `Nothing could be read. ${failures.join(' · ')}` : 'No policies found in those files.');
                 setParsed(null);
             }
-        } catch {
+        } catch (err) {
             // a file that breaks the reader must not leave the page stuck on "Reading…"
+            console.error(err);
             setParsed(null);
             setError('That file could not be read.');
         } finally {
@@ -469,7 +470,8 @@ export function App() {
                                             if (result.policies.length) {
                                                 setParsed(result);
                                             } else setError(result.errors[0] ?? 'No policies found in that text.');
-                                        } catch {
+                                        } catch (err) {
+                                            console.error(err);
                                             setParsed(null);
                                             setError('That file could not be read.');
                                         }
@@ -902,7 +904,7 @@ export function App() {
                                     ))}
                                     {!allDocs && report.rows.length > LIST_PAGE && (
                                         <button type="button" className="ir-btn ir-show-all" onClick={() => setAllDocs(true)}>
-                                            Show all {report.rows.length} policies
+                                            Show all {report.rows.length} in the documentation
                                         </button>
                                     )}
                                 </div>

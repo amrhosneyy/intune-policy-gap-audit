@@ -145,6 +145,30 @@ const MAX_SETTING_DEPTH = 50;
 type DepthCounter = { tooDeep: number };
 
 /**
+ * Objects inside a subtree the readers refused to walk. Counted so the file row
+ * reports how much was dropped, not how many chains were cut: a chain 1,500 deep
+ * drops 1,449 objects, and saying "1" would hide that.
+ */
+function countObjects(root: unknown): number {
+    let count = 0;
+    const stack: unknown[] = [root];
+    while (stack.length) {
+        const node = stack.pop();
+        if (node === null || node === undefined) continue;
+        if (Array.isArray(node)) {
+            for (const item of node) stack.push(item);
+            continue;
+        }
+        if (typeof node !== 'object') continue;
+        count += 1;
+        for (const value of Object.values(node as Record<string, unknown>)) {
+            if (value && typeof value === 'object') stack.push(value);
+        }
+    }
+    return count;
+}
+
+/**
  * A setting instance holds its value in one of four shapes: a single value, a
  * choice, a list of simple values, or a collection whose items carry child
  * instances. Children can also sit on the instance itself, inside
@@ -157,7 +181,7 @@ function flattenSetting(instance: unknown, out: Record<string, string>, depth: n
     const node = asObj(instance);
     if (!node) return;
     if (depth > MAX_SETTING_DEPTH) {
-        counter.tooDeep += 1;
+        counter.tooDeep += countObjects(node);
         return;
     }
 
@@ -328,7 +352,7 @@ export function parseExport(text: string, name = 'export.json'): Parsed {
     const walk = (node: unknown, depth: number) => {
         if (node === null || node === undefined) return;
         if (depth > MAX_DEPTH) {
-            counter.tooDeep += 1;
+            counter.tooDeep += countObjects(node);
             return;
         }
         if (Array.isArray(node)) {
