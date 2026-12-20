@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Frame } from './frame';
 import { fileText, parseExport, parseMany, FileResult, Parsed } from './engine';
 import { evaluate, findGaps, gapBlockers, Finding, Gap, GapBlocker, PolicyView, Severity } from './rules';
@@ -255,8 +255,9 @@ function useReport(parsed: Parsed | null) {
     }, [parsed]);
 }
 
+/** Severity is never colour alone: the chip carries the word as text. */
 function SeverityDot({ severity }: { severity: Severity }) {
-    return <span className={`ir-dot ir-dot-${severity}`} aria-hidden="true" />;
+    return <span className={`ir-sev ir-sev-${severity}`}>{SEVERITY_LABEL[severity]}</span>;
 }
 
 function GapItem({ gap }: { gap: Gap }) {
@@ -301,6 +302,13 @@ export function App() {
     );
     const fileInput = useRef<HTMLInputElement | null>(null);
     const report = useReport(parsed);
+
+    // the documentation panel is a dialog: the page behind it does not scroll
+    useEffect(() => {
+        if (!docsOpen) return;
+        document.body.classList.add('ir-locked');
+        return () => document.body.classList.remove('ir-locked');
+    }, [docsOpen]);
 
     const readFiles = useCallback(async (files: File[]) => {
         if (!files.length) return;
@@ -395,14 +403,26 @@ export function App() {
     return (
         <Frame>
             <div className="ir">
-                <div className="ir-hero">
-                    <p className="ir-eyebrow">Free tool · runs in your browser</p>
-                    <h1 className="ir-title">Check what your Intune policies leave open</h1>
-                    <p className="ir-lede">
-                        Drop in the JSON export of your configuration and compliance policies. You get a readable list of the risky
-                        settings and the protections that are missing, each one linked to the Microsoft page that explains it.
-                    </p>
-                </div>
+                <header className="ir-hero">
+                    <div className="ir-hero-text">
+                        <p className="ir-eyebrow">Free tool · runs in your browser</p>
+                        <h1 className="ir-title">Check what your Intune policies leave open</h1>
+                        <p className="ir-lede">
+                            Drop in the JSON export of your configuration and compliance policies. You get a readable list of the risky
+                            settings and the protections that are missing, each one linked to the Microsoft page that explains it.
+                        </p>
+                    </div>
+                    {report && (
+                        <div className="ir-hero-actions">
+                            <button type="button" className="ir-btn" onClick={() => setDocsOpen(true)} aria-expanded={docsOpen}>
+                                Documentation
+                            </button>
+                            <button type="button" className="ir-btn ir-btn-primary" onClick={reset}>
+                                Check another export
+                            </button>
+                        </div>
+                    )}
+                </header>
 
                 {!report && (
                     <div className="ir-start">
@@ -520,416 +540,455 @@ export function App() {
                         </ul>
                     </div>
                 )}
-
                 {report && (
-                    <div className="ir-report">
-                        <div className="ir-summary">
-                            <div className="ir-summary-main">
-                                <p className="ir-summary-count">{report.issueTotal}</p>
-                                <p className="ir-summary-word">
-                                    {report.issueTotal === 1 ? 'distinct problem' : 'distinct problems'}
-                                    <span className="ir-summary-sub">
-                                        {report.findings.length} {report.findings.length === 1 ? 'finding' : 'findings'} in{' '}
-                                        {report.rows.length} {report.rows.length === 1 ? 'policy' : 'policies'} ·{' '}
-                                        {report.missingGaps.length} missing from the export ·{' '}
-                                        {report.skippedGaps.length} {report.skippedGaps.length === 1 ? 'check' : 'checks'} not run ·{' '}
-                                        {report.settingsRead} settings seen
+                    <div className="ir-dash">
+                        <section className="ir-tiles" aria-label="Totals for this export">
+                            <div className="ir-tile ir-tile-lead">
+                                <span className="ir-tile-label">
+                                    {report.issueTotal === 1 ? 'Distinct problem' : 'Distinct problems'}
+                                </span>
+                                <span className="ir-tile-num">{report.issueTotal}</span>
+                            </div>
+                            {(['critical', 'high', 'medium'] as Severity[]).map((s) => (
+                                <div key={s} className={`ir-tile ir-tile-${s === 'critical' ? 'crit' : s === 'high' ? 'high' : 'med'}`}>
+                                    <span className="ir-tile-label">
+                                        <span className={`ir-key ir-key-${s}`} aria-hidden="true" />
+                                        {SEVERITY_LABEL[s]}
                                     </span>
-                                </p>
+                                    <span className="ir-tile-num">{report.issueCounts[s]}</span>
+                                </div>
+                            ))}
+                            <div className="ir-tile">
+                                <span className="ir-tile-label">Policies read</span>
+                                <span className="ir-tile-num">{report.rows.length}</span>
                             </div>
-                            <div className="ir-tally">
-                                {(['critical', 'high', 'medium'] as Severity[]).map((s) => (
-                                    <div key={s} className={`ir-tally-item ir-tally-${s}`}>
-                                        <span className="ir-tally-num">{report.issueCounts[s]}</span>
-                                        <span className="ir-tally-label">{SEVERITY_LABEL[s]}</span>
-                                    </div>
-                                ))}
+                            <div className="ir-tile">
+                                <span className="ir-tile-label">Settings seen</span>
+                                <span className="ir-tile-num">{report.settingsRead}</span>
                             </div>
-                        </div>
-
-                        <section className="ir-section ir-files-section">
-                            <h2 className="ir-h2">Files</h2>
-                            <ul className="ir-files">
-                                {report.files.map((f, i) => (
-                                    <li key={`${f.name}-${i}`} className={`ir-file-row ${f.error ? 'is-bad' : 'is-ok'}`}>
-                                        <span className="ir-file-row-name">{f.name}</span>
-                                        <span className="ir-file-row-state">
-                                            {f.error
-                                                ? `Not read: ${f.error}`
-                                                : `${f.policies} ${f.policies === 1 ? 'policy' : 'policies'}`}
-                                        </span>
-                                        {f.paged && (
-                                            <span className="ir-file-row-note">
-                                                One page of a paged response: drop every page, or the report is about part of the tenant.
-                                            </span>
-                                        )}
-                                        {f.tooDeep > 0 && (
-                                            <span className="ir-file-row-note">
-                                                {f.tooDeep} {f.tooDeep === 1 ? 'object sits' : 'objects sit'} deeper than this tool
-                                                walks, and {f.tooDeep === 1 ? 'was' : 'were'} not read.
-                                            </span>
-                                        )}
-                                    </li>
-                                ))}
-                            </ul>
                         </section>
 
-                        <section className="ir-section ir-search">
-                            <h2 className="ir-h2">Find a setting</h2>
-                            <p className="ir-sub">Search every policy in the file at once: who sets this setting, to what, and whether they disagree.</p>
-                            <label className="ir-sr" htmlFor="ir-search">
-                                Search a setting
-                            </label>
-                            <input
-                                id="ir-search"
-                                type="search"
-                                className="ir-input"
-                                placeholder="real-time protection, password length, firewall…"
-                                value={query}
-                                onChange={(e) => setQuery(e.target.value)}
-                            />
-                            {!query.trim() && (
-                                <div className="ir-suggest">
-                                    {['Real-time protection', 'BitLocker', 'Password length', 'Firewall', 'SmartScreen'].map((s) => (
-                                        <button key={s} type="button" className="ir-chip" onClick={() => setQuery(s)}>
-                                            {s}
-                                        </button>
-                                    ))}
-                                    <span className="ir-suggest-note">{report.settings.length} distinct settings across the file</span>
-                                </div>
-                            )}
-                            {query.trim() && matches.length === 0 && (
-                                <p className="ir-empty">No setting in this export matches “{query.trim()}”. Try a shorter word, or the raw setting name.</p>
-                            )}
-                            {matches.map((row) => (
-                                <article key={row.id} className="ir-result">
-                                    <header className="ir-result-head">
-                                        <div>
-                                            <h3 className="ir-result-title">{row.label}</h3>
-                                            <p className="ir-result-meta">
-                                                {row.family}
-                                                {!row.mapped && ' · identity across policy types not confirmed'}
-                                            </p>
-                                        </div>
-                                        {row.conflict ? (
-                                            <span className="ir-badge ir-badge-conflict">Policies disagree</span>
-                                        ) : (
-                                            <span className="ir-badge">{row.entries.length} {row.entries.length === 1 ? 'policy' : 'policies'}</span>
-                                        )}
-                                    </header>
-                                    <ul className="ir-values">
-                                        {row.entries.map((e, i) => (
-                                            <li key={`${e.policy}-${e.identity}-${i}`} className="ir-value">
-                                                <span className="ir-value-policy">{e.policy}</span>
-                                                <span className="ir-value-raw">
-                                                    {friendlyValue(e.value)}
-                                                    <span className="ir-value-identity">{e.identity}</span>
+                        <p className="ir-meta">
+                            {report.findings.length} {report.findings.length === 1 ? 'finding' : 'findings'} in {report.rows.length}{' '}
+                            {report.rows.length === 1 ? 'policy' : 'policies'} · {report.missingGaps.length} missing from the export ·{' '}
+                            {report.skippedGaps.length} {report.skippedGaps.length === 1 ? 'check' : 'checks'} not run
+                        </p>
+
+                        <div className={`ir-columns ${query.trim() ? 'is-searching' : ''}`}>
+                            <aside className="ir-rail" aria-label="Files, search and filters">
+                                <section className="ir-rail-block">
+                                    <h2 className="ir-rail-title">Files</h2>
+                                    <ul className="ir-files">
+                                        {report.files.map((f, i) => (
+                                            <li key={`${f.name}-${i}`} className={`ir-file-row ${f.error ? 'is-bad' : 'is-ok'}`}>
+                                                <span className="ir-file-row-name">{f.name}</span>
+                                                <span className="ir-file-row-state">
+                                                    {f.error
+                                                        ? `Not read: ${f.error}`
+                                                        : `${f.policies} ${f.policies === 1 ? 'policy' : 'policies'}`}
                                                 </span>
-                                                <span className="ir-platform">{e.platform}</span>
+                                                {f.paged && (
+                                                    <span className="ir-file-row-note">
+                                                        One page of a paged response: drop every page, or the report is about part of the tenant.
+                                                    </span>
+                                                )}
+                                                {f.tooDeep > 0 && (
+                                                    <span className="ir-file-row-note">
+                                                        {f.tooDeep} {f.tooDeep === 1 ? 'object sits' : 'objects sit'} deeper than this tool
+                                                        walks, and {f.tooDeep === 1 ? 'was' : 'were'} not read.
+                                                    </span>
+                                                )}
                                             </li>
                                         ))}
                                     </ul>
-                                    {row.doc && <DocLink title={row.doc.title} url={row.doc.url} />}
-                                </article>
-                            ))}
-                        </section>
+                                </section>
 
-                        <div className="ir-filters" role="group" aria-label="Filter by severity">
-                            {(['all', 'critical', 'high', 'medium'] as const).map((f) => (
-                                <button
-                                    key={f}
-                                    type="button"
-                                    className={`ir-chip ${filter === f ? 'is-on' : ''}`}
-                                    aria-pressed={filter === f}
-                                    onClick={() => setFilter(f)}
-                                >
-                                    {f === 'all' ? 'All' : SEVERITY_LABEL[f]}
-                                </button>
-                            ))}
-                        </div>
-
-                        <section className="ir-section">
-                            <h2 className="ir-h2">Fix these</h2>
-                            {visible.length === 0 ? (
-                                <p className="ir-empty">
-                                    {report.findings.length === 0
-                                        ? report.rows.every((r) => r.policy.unreadReason || r.policy.missingSettings)
-                                            ? 'Nothing in this export could be judged: its policies are listed under Files, and the checks they could have answered are under Could not check.'
-                                            : report.skippedGaps.length > 0
-                                              ? 'No rule tripped on the policies this tool could read. Some checks could not run on this export: they are under Could not check, and they are not findings.'
-                                              : 'No rule here tripped on this export. That is a good sign, not a clean bill of health: read the limits below.'
-                                        : 'Nothing in this group. Try another filter.'}
-                                </p>
-                            ) : (
-                                <ul className="ir-findings">
-                                    {(allFindings ? visible : visible.slice(0, LIST_PAGE)).map((f, i) => (
-                                        <li key={`${f.ruleId}-${i}`} className="ir-finding">
-                                            <div className="ir-finding-head">
-                                                <SeverityDot severity={f.severity} />
-                                                <div className="ir-finding-text">
-                                                    <span className="ir-sr">{SEVERITY_LABEL[f.severity]}: </span>
-                                                    <span className="ir-title-row">
-                                                        <span className="ir-finding-title">{f.title}</span>
-                                                        {f.recommendation && <span className="ir-tag">recommendation</span>}
-                                                    </span>
-                                                    <span className="ir-finding-policy">
-                                                        {f.policyName}
-                                                        <span className="ir-platform">{f.platform}</span>
-                                                    </span>
-                                                </div>
-                                            </div>
-                                            <p className="ir-seen">{f.seen}</p>
-                                            <p className="ir-why">{f.why}</p>
-                                            <DocLink title={f.doc.title} url={f.doc.url} />
-                                        </li>
-                                    ))}
-                                </ul>
-                            )}
-                            {!allFindings && visible.length > LIST_PAGE && (
-                                <button type="button" className="ir-btn ir-show-all" onClick={() => setAllFindings(true)}>
-                                    Show all {visible.length} findings
-                                </button>
-                            )}
-                        </section>
-
-                        {report.missingGaps.length > 0 && (
-                            <section className="ir-section">
-                                <h2 className="ir-h2">Missing from the whole export</h2>
-                                <ul className="ir-gaps">
-                                    {report.missingGaps.map((g) => (
-                                        <GapItem key={g.id} gap={g} />
-                                    ))}
-                                </ul>
-                            </section>
-                        )}
-
-                        {report.skippedGaps.length > 0 && (
-                            <section className="ir-section">
-                                <h2 className="ir-h2">Could not check</h2>
-                                <p className="ir-sub">
-                                    {blockerSentence(report.blockers) ||
-                                        'These checks could not run on this export. They are not findings: this tool is not saying the protection is missing, only that this export cannot show it.'}
-                                </p>
-                                <ul className="ir-gaps">
-                                    {report.skippedGaps.map((g) => (
-                                        <GapItem key={g.id} gap={g} />
-                                    ))}
-                                </ul>
-                            </section>
-                        )}
-
-                        <section className="ir-section ir-baseline">
-                            <h2 className="ir-h2">Against Microsoft’s Windows security baseline</h2>
-                            <p className="ir-sub">
-                                {BASELINE.name}, version {BASELINE.version}. Dataset taken {BASELINE.takenOn} from{' '}
-                                <a className="ir-inline-link" href={BASELINE.sourceUrl} target="_blank" rel="noreferrer noopener">
-                                    Microsoft Learn
-                                </a>
-                                . The page lists {BASELINE.documentedSettings} settings and sub-options for this version (
-                                {BASELINE.topLevelSettings} policies and {BASELINE.subOptions} sub-options). {baselineScore?.compared} are
-                                compared here; the other {BASELINE.documentedSettings - (baselineScore?.compared ?? 0)} are not judged.
-                            </p>
-                            <p className="ir-note">
-                                Setting identities come from a community-maintained dump of Microsoft Graph&rsquo;s settings catalog
-                                (royklo/IntuneSettingsCatalogData, release v2026-12-11, refreshed nightly from Graph), joined to each
-                                baseline setting through the CSP node path its Microsoft page publishes. It is not a Microsoft-published
-                                list, and the mapping is dated: it reflects that release and is not re-checked live, so a setting Microsoft
-                                has since added will show as not judged.
-                            </p>
-                            {baselineScore && baselineScore.set === 0 && (
-                                <p className="ir-note">This export does not set any of the baseline settings compared here.</p>
-                            )}
-                            {baselineScore && baselineScore.set > 0 && (
-                                <div className="ir-score">
-                                    <div className="ir-score-main">
-                                        <span className="ir-score-num">
-                                            {baselineScore.ok}/{baselineScore.set}
-                                        </span>
-                                        <span className="ir-score-label">
-                                            of the baseline settings this export sets match the baseline
-                                        </span>
-                                    </div>
-                                    <div className="ir-score-parts">
-                                        <span>{baselineScore.different} set differently</span>
-                                        <span>{baselineScore.missing} baseline settings not set by this export</span>
-                                    </div>
-                                </div>
-                            )}
-                            <button
-                                type="button"
-                                className="ir-btn ir-baseline-toggle"
-                                aria-expanded={baselineOpen}
-                                aria-controls="ir-baseline-list"
-                                onClick={() => setBaselineOpen((v) => !v)}
-                            >
-                                {baselineOpen
-                                    ? `Hide the ${report.baseline.length} baseline settings`
-                                    : `Show all ${report.baseline.length} baseline settings`}
-                            </button>
-                            {baselineOpen && (
-                            <ul id="ir-baseline-list" className="ir-baseline-list">
-                                {[...report.baseline]
-                                    .sort((a, b) => severityRank(a.row.severity) - severityRank(b.row.severity))
-                                    .map((b) => (
-                                        <li key={b.row.id} className={`ir-baseline-row is-${b.status}`}>
-                                            <div className="ir-finding-head">
-                                                <SeverityDot severity={b.row.severity} />
-                                                <div className="ir-finding-text">
-                                                    <span className="ir-finding-title">{b.row.name}</span>
-                                                    <span className="ir-finding-policy">
-                                                        Baseline: {b.row.expected}
-                                                        <span className={`ir-platform ir-status-${b.status}`}>
-                                                            {b.status === 'ok' ? 'Matches' : b.status === 'different' ? 'Set differently' : 'Not set'}
-                                                        </span>
-                                                    </span>
-                                                </div>
-                                            </div>
-                                            {b.entries.length > 0 && (
-                                                <p className="ir-seen">
-                                                    {b.entries
-                                                        .map(
-                                                            (e) =>
-                                                                `${e.policy} = ${friendlyValue(e.value)}${
-                                                                    b.row.map ? ` (${e.identity.split('.').pop()})` : ''
-                                                                }`,
-                                                        )
-                                                        .join(' · ')}
-                                                </p>
-                                            )}
-                                            <DocLink title={b.row.doc.title} url={b.row.doc.url} />
-                                        </li>
-                                    ))}
-                            </ul>
-                            )}
-                            <p className="ir-note">Severity labels here are this tool’s ranking, not Microsoft’s.</p>
-                        </section>
-
-                        <section className="ir-section ir-policies-section">
-                            <h2 className="ir-h2">Policies read</h2>
-                            <ul className="ir-policies">
-                                {(allPolicies ? report.rows : report.rows.slice(0, LIST_PAGE)).map((r) => (
-                                    <li key={r.policy.id + r.policy.name} className="ir-policy">
-                                        <span className="ir-policy-name">{r.policy.name}</span>
-                                        <span className="ir-policy-meta">
-                                            {platformLabel(r.policy)} · {kindLabel(r.policy.kind)}
-                                        </span>
-                                        <span className={`ir-policy-count ${r.findings.length ? 'has' : ''}`}>
-                                            {r.findings.length ? `${r.findings.length} to fix` : 'No flags'}
-                                        </span>
-                                        {r.policy.missingSettings && (
-                                            <p className="ir-coverage">
-                                                This policy arrived without its settings, so it is listed but not judged. Export it properly:
-                                                Devices › Manage devices › Configuration › select the policy › ⋯ › Export JSON, then drop that file
-                                                here.
-                                            </p>
-                                        )}
-                                        {r.policy.emptySettings && <p className="ir-coverage">This policy has no settings of its own.</p>}
-                                        {r.policy.unreadReason && (
-                                            <p className="ir-coverage">
-                                                This policy is {r.policy.unreadReason}. Nothing in it is judged.
-                                            </p>
-                                        )}
-                                    </li>
-                                ))}
-                            </ul>
-                            {!allPolicies && report.rows.length > LIST_PAGE && (
-                                <button type="button" className="ir-btn ir-show-all" onClick={() => setAllPolicies(true)}>
-                                    Show all {report.rows.length} policies
-                                </button>
-                            )}
-                        </section>
-
-                        <section className="ir-section ir-docs-section">
-                            <h2 className="ir-h2">Documentation</h2>
-                            <p className="ir-sub">
-                                Every policy and every setting in the file, with its value, platform and type. Read on {READ_ON}. Use your
-                                browser’s print to keep a dated copy as PDF.
-                            </p>
-                            <button type="button" className="ir-btn" onClick={() => setDocsOpen((v) => !v)} aria-expanded={docsOpen}>
-                                {docsOpen
-                                    ? 'Hide the documentation'
-                                    : `Open the documentation (${report.rows.length} ${
-                                          report.rows.length === 1 ? 'policy' : 'policies'
-                                      })`}
-                            </button>
-                            {docsOpen && (
-                                <div className="ir-docs">
-                                    {(allDocs ? report.rows : report.rows.slice(0, LIST_PAGE)).map((r) => (
-                                        <article key={`doc-${r.policy.id}-${r.policy.name}`} className="ir-doc-policy">
-                                            <header>
-                                                <h3 className="ir-result-title">{r.policy.name}</h3>
-                                                <p className="ir-result-meta">
-                                                    {platformLabel(r.policy)} · {kindLabel(r.policy.kind)} · {entriesOf(r.policy).length} settings
-                                                    {r.policy.kind !== 'intent' && r.policy.assigned === false ? ' · not assigned' : ''}
-                                                </p>
-                                            </header>
-                                            {r.policy.missingSettings ? (
-                                                <p className="ir-coverage">
-                                                    No settings in this file for this policy. Export it from Intune (Devices › Manage devices ›
-                                                    Configuration › select the policy › ⋯ › Export JSON) and drop that file here.
-                                                </p>
-                                            ) : r.policy.emptySettings ? (
-                                                <p className="ir-coverage">This policy has no settings of its own.</p>
-                                            ) : r.policy.unreadReason ? (
-                                                <p className="ir-coverage">This policy is {r.policy.unreadReason}.</p>
-                                            ) : (
-                                                <table className="ir-table">
-                                                    <colgroup>
-                                                        <col className="ir-col-setting" />
-                                                        <col />
-                                                    </colgroup>
-                                                    <thead>
-                                                        <tr>
-                                                            <th scope="col">Setting</th>
-                                                            <th scope="col">Value</th>
-                                                        </tr>
-                                                    </thead>
-                                                    <tbody>
-                                                        {entriesOf(r.policy).map((e, i) => {
-                                                            const concept = conceptFor(e.kind, e.key);
-                                                            return (
-                                                                <tr key={`${e.key}-${i}`}>
-                                                                    <td>
-                                                                        <span className="ir-table-name">{concept ? concept.label : e.key}</span>
-                                                                        {concept && <span className="ir-value-identity">{e.key}</span>}
-                                                                    </td>
-                                                                    <td>{friendlyValue(e.value)}</td>
-                                                                </tr>
-                                                            );
-                                                        })}
-                                                    </tbody>
-                                                </table>
-                                            )}
-                                        </article>
-                                    ))}
-                                    {!allDocs && report.rows.length > LIST_PAGE && (
-                                        <button type="button" className="ir-btn ir-show-all" onClick={() => setAllDocs(true)}>
-                                            Show all {report.rows.length} in the documentation
+                                <section className="ir-rail-block">
+                                    <h2 className="ir-rail-title">Find a setting</h2>
+                                    <p className="ir-rail-sub">
+                                        Search every policy in the file at once: who sets this setting, to what, and whether they disagree.
+                                    </p>
+                                    <label className="ir-sr" htmlFor="ir-search">
+                                        Search a setting
+                                    </label>
+                                    <input
+                                        id="ir-search"
+                                        type="search"
+                                        className="ir-input"
+                                        placeholder="real-time protection, password length…"
+                                        value={query}
+                                        onChange={(e) => setQuery(e.target.value)}
+                                    />
+                                    {!query.trim() && (
+                                        <div className="ir-suggest">
+                                            {['Real-time protection', 'BitLocker', 'Password length', 'Firewall', 'SmartScreen'].map((s) => (
+                                                <button key={s} type="button" className="ir-chip" onClick={() => setQuery(s)}>
+                                                    {s}
+                                                </button>
+                                            ))}
+                                            <span className="ir-suggest-note">{report.settings.length} distinct settings across the file</span>
+                                        </div>
+                                    )}
+                                    {query.trim() && (
+                                        <button type="button" className="ir-btn ir-btn-ghost ir-clear" onClick={() => setQuery('')}>
+                                            Clear the search
                                         </button>
                                     )}
-                                </div>
-                            )}
-                        </section>
+                                </section>
 
-                        <section className="ir-section">
-                            <h2 className="ir-h2">What this cannot check</h2>
-                            <ul className="ir-cannot">
-                                {cannotCheck(CONCEPTS.reduce((n, c) => n + c.identities.length, 0)).map((line) => (
-                                    <li key={line}>{line}</li>
-                                ))}
-                            </ul>
-                            <p className="ir-note">
-                                These limits are the reason the report is a short list and not a score. Read the linked page before you
-                                change a policy: the wording there is the source.
-                            </p>
-                        </section>
+                                <section className="ir-rail-block">
+                                    <h2 className="ir-rail-title">Severity</h2>
+                                    <div className="ir-filters" role="group" aria-label="Filter by severity">
+                                        {(['all', 'critical', 'high', 'medium'] as const).map((f) => (
+                                            <button
+                                                key={f}
+                                                type="button"
+                                                className={`ir-chip ${filter === f ? 'is-on' : ''}`}
+                                                aria-pressed={filter === f}
+                                                onClick={() => setFilter(f)}
+                                            >
+                                                {f === 'all' ? 'All' : SEVERITY_LABEL[f]}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </section>
+                            </aside>
 
-                        <div className="ir-again">
-                            <button type="button" className="ir-btn ir-btn-primary" onClick={reset}>
-                                Check another export
-                            </button>
+                            <div className="ir-main">
+                                {query.trim() && (
+                                    <section className="ir-section">
+                                        <h2 className="ir-h2">Settings matching “{query.trim()}”</h2>
+                                        {matches.length === 0 ? (
+                                            <p className="ir-empty">
+                                                No setting in this export matches “{query.trim()}”. Try a shorter word, or the raw setting name.
+                                            </p>
+                                        ) : (
+                                            matches.map((row) => (
+                                                <article key={row.id} className="ir-result">
+                                                    <header className="ir-result-head">
+                                                        <div>
+                                                            <h3 className="ir-result-title">{row.label}</h3>
+                                                            <p className="ir-result-meta">
+                                                                {row.family}
+                                                                {!row.mapped && ' · identity across policy types not confirmed'}
+                                                            </p>
+                                                        </div>
+                                                        {row.conflict ? (
+                                                            <span className="ir-badge ir-badge-conflict">Policies disagree</span>
+                                                        ) : (
+                                                            <span className="ir-badge">
+                                                                {row.entries.length} {row.entries.length === 1 ? 'policy' : 'policies'}
+                                                            </span>
+                                                        )}
+                                                    </header>
+                                                    <ul className="ir-values">
+                                                        {row.entries.map((e, i) => (
+                                                            <li key={`${e.policy}-${e.identity}-${i}`} className="ir-value">
+                                                                <span className="ir-value-policy">{e.policy}</span>
+                                                                <span className="ir-value-raw">
+                                                                    {friendlyValue(e.value)}
+                                                                    <span className="ir-value-identity">{e.identity}</span>
+                                                                </span>
+                                                                <span className="ir-platform">{e.platform}</span>
+                                                            </li>
+                                                        ))}
+                                                    </ul>
+                                                    {row.doc && <DocLink title={row.doc.title} url={row.doc.url} />}
+                                                </article>
+                                            ))
+                                        )}
+                                    </section>
+                                )}
+
+                                <section className="ir-section">
+                                    <h2 className="ir-h2">Fix these</h2>
+                                    {visible.length === 0 ? (
+                                        <p className="ir-empty">
+                                            {report.findings.length === 0
+                                                ? report.rows.every((r) => r.policy.unreadReason || r.policy.missingSettings)
+                                                    ? 'Nothing in this export could be judged: its policies are listed under Files, and the checks they could have answered are under Could not check.'
+                                                    : report.skippedGaps.length > 0
+                                                      ? 'No rule tripped on the policies this tool could read. Some checks could not run on this export: they are under Could not check, and they are not findings.'
+                                                      : 'No rule here tripped on this export. That is a good sign, not a clean bill of health: read the limits below.'
+                                                : 'Nothing in this group. Try another filter.'}
+                                        </p>
+                                    ) : (
+                                        <ul className="ir-findings">
+                                            {(allFindings ? visible : visible.slice(0, LIST_PAGE)).map((f, i) => (
+                                                <li key={`${f.ruleId}-${i}`} className="ir-finding">
+                                                    <div className="ir-finding-head">
+                                                        <SeverityDot severity={f.severity} />
+                                                        <div className="ir-finding-text">
+                                                            <span className="ir-title-row">
+                                                                <span className="ir-finding-title">{f.title}</span>
+                                                                {f.recommendation && <span className="ir-tag">recommendation</span>}
+                                                            </span>
+                                                            <span className="ir-finding-policy">
+                                                                {f.policyName}
+                                                                <span className="ir-platform">{f.platform}</span>
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                    <p className="ir-seen">{f.seen}</p>
+                                                    <p className="ir-why">{f.why}</p>
+                                                    <DocLink title={f.doc.title} url={f.doc.url} />
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                    {!allFindings && visible.length > LIST_PAGE && (
+                                        <button type="button" className="ir-btn ir-show-all" onClick={() => setAllFindings(true)}>
+                                            Show all {visible.length} findings
+                                        </button>
+                                    )}
+                                </section>
+
+                                {report.missingGaps.length > 0 && (
+                                    <section className="ir-section">
+                                        <h2 className="ir-h2">Missing from the whole export</h2>
+                                        <ul className="ir-gaps">
+                                            {report.missingGaps.map((g) => (
+                                                <GapItem key={g.id} gap={g} />
+                                            ))}
+                                        </ul>
+                                    </section>
+                                )}
+
+                                {report.skippedGaps.length > 0 && (
+                                    <section className="ir-section">
+                                        <h2 className="ir-h2">Could not check</h2>
+                                        <p className="ir-sub">
+                                            {blockerSentence(report.blockers) ||
+                                                'These checks could not run on this export. They are not findings: this tool is not saying the protection is missing, only that this export cannot show it.'}
+                                        </p>
+                                        <ul className="ir-gaps">
+                                            {report.skippedGaps.map((g) => (
+                                                <GapItem key={g.id} gap={g} />
+                                            ))}
+                                        </ul>
+                                    </section>
+                                )}
+
+                                <section className="ir-section ir-baseline">
+                                    <h2 className="ir-h2">Against Microsoft’s Windows security baseline</h2>
+                                    <p className="ir-sub">
+                                        {BASELINE.name}, version {BASELINE.version}. Dataset taken {BASELINE.takenOn} from{' '}
+                                        <a className="ir-inline-link" href={BASELINE.sourceUrl} target="_blank" rel="noreferrer noopener">
+                                            Microsoft Learn
+                                        </a>
+                                        . The page lists {BASELINE.documentedSettings} settings and sub-options for this version (
+                                        {BASELINE.topLevelSettings} policies and {BASELINE.subOptions} sub-options). {baselineScore?.compared} are
+                                        compared here; the other {BASELINE.documentedSettings - (baselineScore?.compared ?? 0)} are not judged.
+                                    </p>
+                                    <p className="ir-note">
+                                        Setting identities come from a community-maintained dump of Microsoft Graph&rsquo;s settings catalog
+                                        (royklo/IntuneSettingsCatalogData, release v2026-12-11, refreshed nightly from Graph), joined to each
+                                        baseline setting through the CSP node path its Microsoft page publishes. It is not a Microsoft-published
+                                        list, and the mapping is dated: it reflects that release and is not re-checked live, so a setting Microsoft
+                                        has since added will show as not judged.
+                                    </p>
+                                    {baselineScore && baselineScore.set === 0 && (
+                                        <p className="ir-note">This export does not set any of the baseline settings compared here.</p>
+                                    )}
+                                    {baselineScore && baselineScore.set > 0 && (
+                                        <div className="ir-score">
+                                            <div className="ir-score-main">
+                                                <span className="ir-score-num">
+                                                    {baselineScore.ok}/{baselineScore.set}
+                                                </span>
+                                                <span className="ir-score-label">
+                                                    of the baseline settings this export sets match the baseline
+                                                </span>
+                                            </div>
+                                            <div className="ir-score-parts">
+                                                <span>{baselineScore.different} set differently</span>
+                                                <span>{baselineScore.missing} baseline settings not set by this export</span>
+                                            </div>
+                                        </div>
+                                    )}
+                                    <button
+                                        type="button"
+                                        className="ir-btn ir-baseline-toggle"
+                                        aria-expanded={baselineOpen}
+                                        aria-controls="ir-baseline-list"
+                                        onClick={() => setBaselineOpen((v) => !v)}
+                                    >
+                                        {baselineOpen
+                                            ? `Hide the ${report.baseline.length} baseline settings`
+                                            : `Show all ${report.baseline.length} baseline settings`}
+                                    </button>
+                                    {baselineOpen && (
+                                    <ul id="ir-baseline-list" className="ir-baseline-list">
+                                        {[...report.baseline]
+                                            .sort((a, b) => severityRank(a.row.severity) - severityRank(b.row.severity))
+                                            .map((b) => (
+                                                <li key={b.row.id} className={`ir-baseline-row is-${b.status}`}>
+                                                    <div className="ir-finding-head">
+                                                        <SeverityDot severity={b.row.severity} />
+                                                        <div className="ir-finding-text">
+                                                            <span className="ir-finding-title">{b.row.name}</span>
+                                                            <span className="ir-finding-policy">
+                                                                Baseline: {b.row.expected}
+                                                                <span className={`ir-platform ir-status-${b.status}`}>
+                                                                    {b.status === 'ok' ? 'Matches' : b.status === 'different' ? 'Set differently' : 'Not set'}
+                                                                </span>
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                    {b.entries.length > 0 && (
+                                                        <p className="ir-seen">
+                                                            {b.entries
+                                                                .map(
+                                                                    (e) =>
+                                                                        `${e.policy} = ${friendlyValue(e.value)}${
+                                                                            b.row.map ? ` (${e.identity.split('.').pop()})` : ''
+                                                                        }`,
+                                                                )
+                                                                .join(' · ')}
+                                                        </p>
+                                                    )}
+                                                    <DocLink title={b.row.doc.title} url={b.row.doc.url} />
+                                                </li>
+                                            ))}
+                                    </ul>
+                                    )}
+                                    <p className="ir-note">Severity labels here are this tool’s ranking, not Microsoft’s.</p>
+                                </section>
+
+                                <section className="ir-section ir-policies-section">
+                                    <h2 className="ir-h2">Policies read</h2>
+                                    <ul className="ir-policies">
+                                        {(allPolicies ? report.rows : report.rows.slice(0, LIST_PAGE)).map((r) => (
+                                            <li key={r.policy.id + r.policy.name} className="ir-policy">
+                                                <span className="ir-policy-name">{r.policy.name}</span>
+                                                <span className="ir-policy-meta">
+                                                    {platformLabel(r.policy)} · {kindLabel(r.policy.kind)}
+                                                </span>
+                                                <span className={`ir-policy-count ${r.findings.length ? 'has' : ''}`}>
+                                                    {r.findings.length ? `${r.findings.length} to fix` : 'No flags'}
+                                                </span>
+                                                {r.policy.missingSettings && (
+                                                    <p className="ir-coverage">
+                                                        This policy arrived without its settings, so it is listed but not judged. Export it properly:
+                                                        Devices › Manage devices › Configuration › select the policy › ⋯ › Export JSON, then drop that file
+                                                        here.
+                                                    </p>
+                                                )}
+                                                {r.policy.emptySettings && <p className="ir-coverage">This policy has no settings of its own.</p>}
+                                                {r.policy.unreadReason && (
+                                                    <p className="ir-coverage">
+                                                        This policy is {r.policy.unreadReason}. Nothing in it is judged.
+                                                    </p>
+                                                )}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                    {!allPolicies && report.rows.length > LIST_PAGE && (
+                                        <button type="button" className="ir-btn ir-show-all" onClick={() => setAllPolicies(true)}>
+                                            Show all {report.rows.length} policies
+                                        </button>
+                                    )}
+                                </section>
+                                <section className="ir-section">
+                                    <h2 className="ir-h2">What this cannot check</h2>
+                                    <ul className="ir-cannot">
+                                        {cannotCheck(CONCEPTS.reduce((n, c) => n + c.identities.length, 0)).map((line) => (
+                                            <li key={line}>{line}</li>
+                                        ))}
+                                    </ul>
+                                    <p className="ir-note">
+                                        These limits are the reason the report is a short list and not a score. Read the linked page before you
+                                        change a policy: the wording there is the source.
+                                    </p>
+                                </section>
+                            </div>
                         </div>
                     </div>
+                )}
+
+                {report && docsOpen && (
+                    <>
+                        <div className="ir-scrim" onClick={() => setDocsOpen(false)} aria-hidden="true" />
+                        <section
+                            className="ir-panel"
+                            role="dialog"
+                            aria-modal="true"
+                            aria-labelledby="ir-panel-title"
+                            onKeyDown={(e) => {
+                                if (e.key === 'Escape') setDocsOpen(false);
+                            }}
+                        >
+                            <header className="ir-panel-head">
+                                <div>
+                                    <h2 id="ir-panel-title" className="ir-h2">
+                                        Documentation
+                                    </h2>
+                                    <p className="ir-rail-sub">
+                                        Every policy and every setting in the file, with its value, platform and type. Read on {READ_ON}. Use your
+                                        browser’s print to keep a dated copy as PDF.
+                                    </p>
+                                </div>
+                                <button type="button" className="ir-btn" onClick={() => setDocsOpen(false)} autoFocus>
+                                    Close
+                                </button>
+                            </header>
+                            <div className="ir-panel-body">
+                                {(allDocs ? report.rows : report.rows.slice(0, LIST_PAGE)).map((r) => (
+                                    <article key={`doc-${r.policy.id}-${r.policy.name}`} className="ir-doc-policy">
+                                        <header>
+                                            <h3 className="ir-result-title">{r.policy.name}</h3>
+                                            <p className="ir-result-meta">
+                                                {platformLabel(r.policy)} · {kindLabel(r.policy.kind)} · {entriesOf(r.policy).length} settings
+                                                {r.policy.kind !== 'intent' && r.policy.assigned === false ? ' · not assigned' : ''}
+                                            </p>
+                                        </header>
+                                        {r.policy.missingSettings ? (
+                                            <p className="ir-coverage">
+                                                No settings in this file for this policy. Export it from Intune (Devices › Manage devices ›
+                                                Configuration › select the policy › ⋯ › Export JSON) and drop that file here.
+                                            </p>
+                                        ) : r.policy.emptySettings ? (
+                                            <p className="ir-coverage">This policy has no settings of its own.</p>
+                                        ) : r.policy.unreadReason ? (
+                                            <p className="ir-coverage">This policy is {r.policy.unreadReason}.</p>
+                                        ) : (
+                                            <table className="ir-table">
+                                                <colgroup>
+                                                    <col className="ir-col-setting" />
+                                                    <col />
+                                                </colgroup>
+                                                <thead>
+                                                    <tr>
+                                                        <th scope="col">Setting</th>
+                                                        <th scope="col">Value</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {entriesOf(r.policy).map((e, i) => {
+                                                        const concept = conceptFor(e.kind, e.key);
+                                                        return (
+                                                            <tr key={`${e.key}-${i}`}>
+                                                                <td>
+                                                                    <span className="ir-table-name">{concept ? concept.label : e.key}</span>
+                                                                    {concept && <span className="ir-value-identity">{e.key}</span>}
+                                                                </td>
+                                                                <td>{friendlyValue(e.value)}</td>
+                                                            </tr>
+                                                        );
+                                                    })}
+                                                </tbody>
+                                            </table>
+                                        )}
+                                    </article>
+                                ))}
+                                {!allDocs && report.rows.length > LIST_PAGE && (
+                                    <button type="button" className="ir-btn ir-show-all" onClick={() => setAllDocs(true)}>
+                                        Show all {report.rows.length} in the documentation
+                                    </button>
+                                )}
+                            </div>
+                        </section>
+                    </>
                 )}
 
                 <p className="ir-footer">
